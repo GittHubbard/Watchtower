@@ -1,17 +1,17 @@
 {
-  "asof": "2026-11-26",
+  "asof": "2026-12-03",
   "scalars": {
     "analyst_consensus": 1.71429,
     "analyst_coverage_count": 19.0,
     "analyst_downgrades_3m": 0.0,
     "analyst_pct_buy": 0.8571428571428571,
-    "analyst_steady_3m": 8.0,
+    "analyst_steady_3m": 7.0,
     "analyst_upgrades_3m": 0.0,
     "debt_to_equity": 79.409,
     "eps_beat_streak": 0.0,
     "eps_estimate_trend": -0.3346399999999998,
     "eps_surprise_avg_4q": 0.07082500250000001,
-    "forward_pe": 36.322803,
+    "forward_pe": 38.176796,
     "net_income_margin_ttm": 0.07564796377653926,
     "revenue_growth_yoy": 0.279
   }

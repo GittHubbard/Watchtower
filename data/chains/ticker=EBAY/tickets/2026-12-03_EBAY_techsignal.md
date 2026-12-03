@@ -1,0 +1,28 @@
+# Technical Signal: EBAY  2026-12-03
+
+**Recommendation**: HOLD  |  **Score**: +1.9
+
+### Technical Signal: HOLD (+1.9 / confidence 19%)
+
+**Regime**: ADX TRENDING (ADX 26, +DI 15 vs -DI 30)  |  Vol: NORMAL_IV (IV30 43.9%, RV20 28.5%)
+**Long-term context** (not scored): price above 200-day average (+0.4%)
+
+**Pullback setup** (+3.51)
+- Price vs 20-day average: -2.5 ATR → +1.85
+- RSI 33 → +1.66
+
+**Overextension penalties** (+0.00)
+- None
+
+**Confirmation** (-1.00)
+- No accumulation / turn signals
+**Divergence** (-5.0) → -1.00 toward Confirmation
+- ✓ CONFIRMED reg_bear on RSI (quality: strong)
+- ✓ CONFIRMED reg_bear on MACDHist (quality: strong)
+
+**Trend** (-6.56 = -5.25 × 1.25 convergence) → momentum -0.60 (capped ±1)
+- Price: NEUTRAL  MACD: BEARISH  CMF: DIST
+- OBV: BEARISH  aVWAP: BELOW_BOTH  Volume: SURGE
+- aVWAP-high 116.15 (anchor 19 bars ago), aVWAP-low 117.51 (anchor 41 bars ago)
+
+**Score**: +3.51 pullback + +0.00 overextension + -1.00 confirmation + -0.60 momentum = +1.91 → **+1.91**

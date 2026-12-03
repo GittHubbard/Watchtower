@@ -1,0 +1,32 @@
+# Technical Signal: ETR  2026-12-03
+
+**Recommendation**: HOLD  |  **Score**: -1.7
+
+### Technical Signal: HOLD (-1.7 / confidence 17%)
+
+**Regime**: ADX RANGING (ADX 19, +DI 23 vs -DI 17)  |  Vol: NORMAL_IV (IV30 32.7%, RV20 19.5%)
+**Long-term context** (not scored): price above 200-day average (+2.3%)
+
+**Pullback setup** (-1.28)
+- Price vs 20-day average: +0.6 ATR → -0.45
+- RSI 58 → -0.83
+
+**Overextension penalties** (+0.00)
+- None
+
+**Confirmation** (-1.00)
+- No accumulation / turn signals
+**Divergence** (-4.0) → -1.00 toward Confirmation
+- ✓ CONFIRMED hid_bull on RSI (quality: standard)
+- ✓ CONFIRMED reg_bear on MACDHist (quality: strong)
+- ✓ CONFIRMED hid_bull on MACDHist (quality: standard)
+- ✓ CONFIRMED hid_bull on CMF (quality: standard)
+- ✓ CONFIRMED reg_bear on OBV (quality: standard)
+- ✓ CONFIRMED hid_bull on OBV (quality: standard)
+
+**Trend** (+6.56 = +5.25 × 1.25 convergence) → momentum +0.60 (capped ±1)
+- Price: NEUTRAL  MACD: BULL_CROSS  CMF: STRONG_DIST
+- OBV: BULLISH  aVWAP: ABOVE_BOTH  Volume: NORMAL
+- aVWAP-high 108.79 (anchor 19 bars ago), aVWAP-low 106.46 (anchor 47 bars ago)
+
+**Score**: -1.28 pullback + +0.00 overextension + -1.00 confirmation + +0.60 momentum = -1.69 → **-1.69**
