@@ -148,19 +148,28 @@ def acquire_market_data(symbol: str, asof: date_cls, r: float) -> dict | None:
 def _underlying_snapshot(spot: float, history: pd.DataFrame | None, asof: date_cls) -> dict:
     """The underlying's price for `asof`, stored alongside the day's chain.
 
-    `underlying_spot` is the price the pipeline actually used. The OHLCV bar is
-    taken from the yfinance history only when its last row IS `asof` (otherwise
-    the day's bar wasn't available yet and the fields are left NaN)."""
+    `underlying_spot` is the price the pipeline actually used. The OHLCV fields
+    come from the latest daily bar dated on or before `asof`, and
+    `underlying_bar_date` records which session that bar is. The scheduled run
+    often starts the morning after the close (GitHub delays cron jobs), so on a
+    Saturday run the right bar is Friday's. A bar more than 5 calendar days old
+    is treated as missing (fields left NaN)."""
     out = {"underlying_spot": spot}
     if history is None or getattr(history, "empty", True):
         return out
     try:
-        last_day = pd.Timestamp(history.index[-1]).date()
+        days = pd.to_datetime(history.index).date
+        eligible = [i for i, d in enumerate(days) if d <= asof]
     except Exception:
         return out
-    if last_day != asof:
+    if not eligible:
         return out
-    bar = history.iloc[-1]
+    i = eligible[-1]
+    bar_day = days[i]
+    if (asof - bar_day).days > 5:
+        return out
+    bar = history.iloc[i]
+    out["underlying_bar_date"] = bar_day
     for src, dst in (("Open", "underlying_open"), ("High", "underlying_high"),
                      ("Low", "underlying_low"), ("Close", "underlying_close"),
                      ("Volume", "underlying_volume")):

@@ -80,7 +80,7 @@ def fetch_daily_bars(symbol: str, start: date_cls, end: date_cls) -> pd.DataFram
     if df is None or df.empty:
         return pd.DataFrame()
     df.index = pd.to_datetime(df.index.date).date
-    return df
+    return df.sort_index()
 
 
 def build_legacy_frame(
@@ -103,7 +103,15 @@ def build_legacy_frame(
         day = storage.normalize_market_frame(day)
         day.insert(0, storage.MARKET_DATE_COLUMN, d)
         day["underlying_spot"] = spots.get((symbol, d), float("nan"))
-        bar = bars.loc[d] if bars is not None and not bars.empty and d in bars.index else None
+        # Latest bar on or before d (a Saturday snapshot gets Friday's bar),
+        # at most 5 calendar days old — same rule as the daily run.
+        bar, bar_day = None, None
+        if bars is not None and not bars.empty:
+            prior = [b for b in bars.index if b <= d]
+            if prior and (d - prior[-1]).days <= 5:
+                bar_day = prior[-1]
+                bar = bars.loc[bar_day]
+        day[storage.UNDERLYING_BAR_DATE] = pd.Series([bar_day] * len(day), index=day.index, dtype="object")
         for src, dst in (("Open", "underlying_open"), ("High", "underlying_high"),
                          ("Low", "underlying_low"), ("Close", "underlying_close"),
                          ("Volume", "underlying_volume")):
@@ -126,7 +134,7 @@ def migrate_ticker(
         dates = [date_cls.fromisoformat(p.stem.split("=", 1)[1])
                  for p in (chains_dir / f"ticker={symbol}").glob("date=*.parquet")]
         if dates:
-            bars = fetch_daily_bars(symbol, min(dates), max(dates))
+            bars = fetch_daily_bars(symbol, min(dates) - timedelta(days=7), max(dates))
 
     legacy = build_legacy_frame(symbol, chains_dir, spots, bars)
     if legacy.empty:

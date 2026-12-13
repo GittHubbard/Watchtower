@@ -230,8 +230,10 @@ def _chain_path(symbol: str, d: date_cls) -> Path:
 #                        (contractSymbol, strike, oi, iv, is_call, expiry_str, T, ...)
 #   underlying_spot      the spot price the pipeline used that day
 #   underlying_open/high/low/close/volume
-#                        the underlying's daily bar for that date (NaN when the
-#                        bar wasn't available, e.g. migrated history)
+#                        the underlying's latest daily bar as of that date (NaN
+#                        when no bar was available)
+#   underlying_bar_date  the session that bar belongs to (a Saturday run stores
+#                        Friday's bar)
 # The underlying_* values repeat on every row of a day; parquet's run-length /
 # dictionary encoding stores that repetition almost for free.
 #
@@ -244,6 +246,7 @@ def _chain_path(symbol: str, d: date_cls) -> Path:
 MARKET_DIR = DATA_DIR / "market"
 
 MARKET_DATE_COLUMN = "date"
+UNDERLYING_BAR_DATE = "underlying_bar_date"
 UNDERLYING_COLUMNS = [
     "underlying_spot",
     "underlying_open",
@@ -288,8 +291,10 @@ def normalize_market_frame(df: pd.DataFrame) -> pd.DataFrame:
         out["lastTradeDate"] = pd.to_datetime(out["lastTradeDate"], utc=True, errors="coerce").astype(
             "datetime64[us, UTC]"
         )
-    if MARKET_DATE_COLUMN in out.columns:
-        out[MARKET_DATE_COLUMN] = pd.to_datetime(out[MARKET_DATE_COLUMN]).dt.date
+    for c in (MARKET_DATE_COLUMN, UNDERLYING_BAR_DATE):
+        if c in out.columns:
+            ts = pd.to_datetime(out[c])
+            out[c] = ts.dt.date.astype(object).where(ts.notna(), None)
     return out
 
 
@@ -342,7 +347,7 @@ def write_chain_snapshot(
     ticker's market-data file so tomorrow's run can compute OI deltas.
 
     ``underlying`` may carry any of :data:`UNDERLYING_COLUMNS` (missing ones are
-    stored as NaN). Any rows already stored for date ``d`` are replaced, so a
+    stored as NaN) plus ``underlying_bar_date``. Any rows already stored for date ``d`` are replaced, so a
     same-day re-run overwrites rather than duplicates."""
     day = chain.copy()
     day.insert(0, MARKET_DATE_COLUMN, d)
@@ -353,6 +358,8 @@ def write_chain_snapshot(
             day[c] = float(v)
         except (TypeError, ValueError):
             day[c] = float("nan")
+    day[UNDERLYING_BAR_DATE] = pd.Series([underlying.get(UNDERLYING_BAR_DATE)] * len(day),
+                                         index=day.index, dtype="object")
 
     existing = read_market_data(symbol)
     if existing is not None and not existing.empty:
@@ -366,7 +373,8 @@ def write_chain_snapshot(
 
 def _strip_market_columns(df: pd.DataFrame) -> pd.DataFrame:
     """Drop the store-only columns so callers see the chain exactly as before."""
-    drop = [c for c in (MARKET_DATE_COLUMN, *UNDERLYING_COLUMNS) if c in df.columns]
+    drop = [c for c in (MARKET_DATE_COLUMN, UNDERLYING_BAR_DATE, *UNDERLYING_COLUMNS)
+            if c in df.columns]
     return df.drop(columns=drop).reset_index(drop=True)
 
 

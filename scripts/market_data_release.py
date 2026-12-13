@@ -215,17 +215,27 @@ class GitHubReleases:
         })
 
     def _req(self, method: str, url: str, ok=(200, 201, 204), **kw):
+        """Send a request, retrying server errors, rate limits and dropped
+        connections (up to 4 tries with a growing pause)."""
+        import requests
         last = None
         for attempt in range(4):
-            r = self.s.request(method, url, timeout=600, **kw)
+            if attempt:
+                time.sleep(5 * attempt)
+                if "data" in kw and hasattr(kw["data"], "seek"):
+                    kw["data"].seek(0)
+            try:
+                r = self.s.request(method, url, timeout=600, **kw)
+            except requests.RequestException as e:  # connection reset, timeout, ...
+                last = e
+                continue
             if r.status_code in ok or r.status_code == 404:
                 return r
             last = r
             if r.status_code < 500 and r.status_code not in (403, 429):
                 break
-            time.sleep(5 * (attempt + 1))
-            if "data" in kw and hasattr(kw["data"], "seek"):
-                kw["data"].seek(0)
+        if isinstance(last, Exception):
+            raise RuntimeError(f"{method} {url} failed: {last}")
         raise RuntimeError(f"{method} {url} -> {last.status_code}: {last.text[:300]}")
 
     def get_release(self, tag: str) -> dict | None:
@@ -352,13 +362,18 @@ def upload(gh: GitHubReleases, tag: str, src: Path, force: bool = False) -> int:
             if i:
                 time.sleep(1.0)  # stay well clear of GitHub's per-minute limits
             zpath = pack_zip(groups[name], Path(td) / name)
-            # A leftover temp copy from a crashed run would block the upload name.
-            # Its data is already reflected locally (download prefers it).
+            old = existing.get(name)
+            # A complete temp copy left by a crashed run blocks the upload name.
+            # It holds the newest data (download preferred it), so promote it to
+            # the real name rather than deleting it: the release must never be
+            # left without a complete copy of this zip, even for a moment.
             stale_tmp = existing.get(name + TEMP_SUFFIX)
             if stale_tmp is not None:
-                gh.delete_asset(stale_tmp["id"])
+                if old is not None:
+                    gh.delete_asset(old["id"])
+                gh.rename_asset(stale_tmp["id"], name)
+                old = stale_tmp
             new = gh.upload_asset(rid, name + TEMP_SUFFIX, zpath)
-            old = existing.get(name)
             if old is not None:
                 gh.delete_asset(old["id"])
             gh.rename_asset(new["id"], name)

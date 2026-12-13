@@ -108,18 +108,35 @@ def test_legacy_files_still_read_as_fallback():
     assert prev is not None and prev["oi"].iloc[0] == 7
 
 
-def test_underlying_snapshot_only_uses_asof_bar():
-    asof = date(2026, 12, 11)
+def test_underlying_snapshot_uses_latest_bar_on_or_before_asof():
     hist = pd.DataFrame(
         {"Open": [1.0, 2.0], "High": [1.5, 2.5], "Low": [0.5, 1.5], "Close": [1.2, 2.2], "Volume": [10, 20]},
-        index=pd.to_datetime(["2026-12-10", "2026-12-11"]),
+        index=pd.to_datetime(["2026-12-10", "2026-12-11"]),   # Thu, Fri
     )
-    snap = run_eod._underlying_snapshot(2.21, hist, asof)
-    assert snap == {"underlying_spot": 2.21, "underlying_open": 2.0, "underlying_high": 2.5,
-                    "underlying_low": 1.5, "underlying_close": 2.2, "underlying_volume": 20}
-    # Bar for asof not there yet -> only the spot.
-    assert run_eod._underlying_snapshot(2.21, hist.iloc[:1], asof) == {"underlying_spot": 2.21}
-    assert run_eod._underlying_snapshot(2.21, pd.DataFrame(), asof) == {"underlying_spot": 2.21}
+    expect = {"underlying_spot": 2.21, "underlying_bar_date": date(2026, 12, 11),
+              "underlying_open": 2.0, "underlying_high": 2.5, "underlying_low": 1.5,
+              "underlying_close": 2.2, "underlying_volume": 20}
+    # Run on Friday itself, and the usual delayed Saturday-morning cron run.
+    assert run_eod._underlying_snapshot(2.21, hist, date(2026, 12, 11)) == expect
+    assert run_eod._underlying_snapshot(2.21, hist, date(2026, 12, 12)) == expect
+    # A bar from after asof is never used; a bar over 5 days old counts as missing.
+    thu = run_eod._underlying_snapshot(2.21, hist, date(2026, 12, 10))
+    assert thu["underlying_bar_date"] == date(2026, 12, 10) and thu["underlying_close"] == 1.2
+    assert run_eod._underlying_snapshot(2.21, hist, date(2026, 12, 20)) == {"underlying_spot": 2.21}
+    assert run_eod._underlying_snapshot(2.21, pd.DataFrame(), date(2026, 12, 12)) == {"underlying_spot": 2.21}
+
+
+def test_bar_date_round_trips_through_store():
+    sat = date(2026, 12, 12)
+    storage.write_chain_snapshot("XYZ", sat, _chain(), underlying={
+        "underlying_spot": 10.0, "underlying_close": 9.9, "underlying_bar_date": date(2026, 12, 11)})
+    storage.write_chain_snapshot("XYZ", date(2026, 12, 14), _chain(), underlying={"underlying_spot": 11.0})
+    full = storage.read_market_data("XYZ")
+    by_day = full.groupby("date").first()
+    assert by_day.loc[sat, "underlying_bar_date"] == date(2026, 12, 11)
+    assert by_day.loc[sat, "underlying_close"] == 9.9
+    assert pd.isna(by_day.loc[date(2026, 12, 14), "underlying_bar_date"])
+    assert "underlying_bar_date" not in storage.read_chain_snapshot("XYZ", date(2026, 12, 15)).columns
 
 
 # ---- migration ----------------------------------------------------------------
@@ -155,6 +172,18 @@ def test_migration_stacks_legacy_days_and_fills_spot(tmp_path):
     # Legacy files and tickets untouched.
     assert storage._chain_path("XYZ", d1).exists()
     assert (tickets / "2026-12-10_XYZ_techsignal.md").exists()
+
+
+def test_migration_fetch_prices_matches_saturday_snapshot_to_friday_bar(monkeypatch):
+    fri, sat = date(2026, 12, 11), date(2026, 12, 12)
+    _legacy("XYZ", sat, _chain())
+    bars = pd.DataFrame({"Open": [1.0], "High": [2.0], "Low": [0.5], "Close": [1.5], "Volume": [100.0]},
+                        index=[fri])
+    monkeypatch.setattr(migrate, "fetch_daily_bars", lambda s, a, b: bars)
+    monkeypatch.setattr(migrate.time, "sleep", lambda s: None)
+    assert migrate.main(["--fetch-prices"]) == 0
+    row = storage.read_market_data("XYZ").iloc[0]
+    assert row["underlying_bar_date"] == fri and row["underlying_close"] == 1.5
 
 
 def test_migration_rerun_keeps_newer_store_rows():
@@ -306,6 +335,59 @@ def test_upload_download_cycle(tmp_path):
     gh.calls.clear()
     assert release.upload(gh, "market-data", run2) == 0
     assert gh.calls == []
+
+
+def test_upload_after_crash_never_leaves_zip_missing(tmp_path):
+    """A run died after deleting market-data_A.zip but before renaming the new
+    copy. The next upload must keep a complete A zip on the release at every step."""
+    gh = FakeGitHub()
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / "AAPL.parquet").write_bytes(b"day1")
+    assert release.upload(gh, "market-data", work) == 0
+    # Simulate the crash state: only the temp copy is left.
+    (aid,) = [a for a in gh.assets if gh.assets[a]["name"] == "market-data_A.zip"]
+    gh.assets[aid]["name"] = "market-data_A.zip.new"
+
+    seen_missing = []
+    real_upload = gh.upload_asset
+
+    def checking_upload(rid, name, path):
+        names = {a["name"] for a in gh.assets.values()}
+        if not ({"market-data_A.zip", "market-data_A.zip.new"} & names):
+            seen_missing.append(name)
+        return real_upload(rid, name, path)
+
+    gh.upload_asset = checking_upload
+    (work / "AAPL.parquet").write_bytes(b"day2")
+    assert release.upload(gh, "market-data", work) == 0
+    assert seen_missing == []
+    assert sorted(a["name"] for a in gh.assets.values()) == ["market-data_A.zip"]
+    run2 = tmp_path / "r2"
+    assert release.download(gh, "market-data", run2) == 0
+    assert (run2 / "AAPL.parquet").read_bytes() == b"day2"
+
+
+def test_requests_are_retried_after_dropped_connection(monkeypatch):
+    import requests
+
+    class Flaky:
+        headers = {}
+        calls = 0
+
+        def request(self, method, url, **kw):
+            Flaky.calls += 1
+            if Flaky.calls < 3:
+                raise requests.ConnectionError("reset by peer")
+            r = requests.Response()
+            r.status_code = 200
+            r._content = b"{}"
+            return r
+
+    monkeypatch.setattr(release.time, "sleep", lambda s: None)
+    gh = release.GitHubReleases("o/r", "t", session=Flaky())
+    assert gh._req("GET", "https://api.github.com/x").status_code == 200
+    assert Flaky.calls == 3
 
 
 def test_upload_refuses_when_most_files_vanished(tmp_path):
