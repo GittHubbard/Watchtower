@@ -17,3 +17,6 @@ scratch/
 *.local.yaml
 # Transient atomic-write temp files (e.g. techsignal_log.parquet.tmp)
 *.parquet.tmp
+# Per-ticker market-data parquets live in the "market-data" GitHub release,
+# not in git (scripts/market_data_release.py downloads/uploads them).
+data/market/

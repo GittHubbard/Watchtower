@@ -52,8 +52,12 @@ config/
 data/                  # committed parquet + tickets, partitioned by date
   features/date=YYYY-MM-DD.parquet
   signals/date=YYYY-MM-DD.parquet
-  chains/ticker=XXX/date=YYYY-MM-DD.parquet     # for OI-delta day-over-day
+  market/XXX.parquet                            # ONE file per ticker: every day's option chain
+                                                #   + the underlying's price (date column). NOT in
+                                                #   git — kept in the "market-data" GitHub release
   chains/ticker=XXX/tickets/YYYY-MM-DD_XXX_techsignal.md  # Stage 5.5 per-ticker signal ticket
+  chains/ticker=XXX/date=YYYY-MM-DD.parquet     # OLD per-day chain snapshots (no longer written;
+                                                #   migrated into data/market/, still read as a fallback)
   Upward-Watchlist/YYYY-MM-DD/                  # tickers transitioning toward bullish
   Downward-Watchlist/YYYY-MM-DD/                # tickers transitioning toward bearish
   fundamentals/ticker=XXX/{analyst,financials}/date=*.json  # change-only evolution cache
@@ -62,7 +66,32 @@ data/                  # committed parquet + tickets, partitioned by date
   rates/dgs3mo.parquet
 
 .github/workflows/eod.yml   # scheduled EOD run, weekdays 21:30 UTC
+
+scripts/market_data_release.py            # download/upload data/market/ to/from the release
+scripts/migrate_chains_to_ticker_parquet.py  # one-time: old data/chains files -> data/market/
 ```
+
+### Market data lives in a GitHub release, not in git
+
+The per-ticker files in `data/market/` change every day for every ticker, so
+committing them would grow the repo forever. Instead the EOD workflow:
+
+1. checks out the repo **without** the old `data/chains/ticker=*/date=*.parquet`
+   files (sparse checkout),
+2. downloads the per-ticker parquets from the `market-data` release
+   (`python scripts/market_data_release.py download`),
+3. runs the pipeline, which appends today's chain + price to each ticker's file,
+4. uploads them back (`python scripts/market_data_release.py upload`), then
+   commits the usual outputs (features, signals, tickets) to git.
+
+On the release the tickers are bundled by first letter into a few zip files
+(`market-data_A.zip`, `market-data_B-C.zip`, …) because GitHub limits how many
+uploads a workflow can make per hour; each zip just contains the
+`<TICKER>.parquet` files. To look at a ticker yourself: download its zip from
+the Releases page, unzip, and `pd.read_parquet("AAPL.parquet")`.
+
+The very first run after this change finds no release, builds the per-ticker
+files from the old `data/chains` snapshots, and creates the release itself.
 
 ## Running locally
 

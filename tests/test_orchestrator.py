@@ -24,6 +24,7 @@ def _isolate_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "TICKETS_DIR", tmp_path / "tickets")
     monkeypatch.setattr(storage, "RATES_DIR", tmp_path / "rates")
     monkeypatch.setattr(storage, "CHAINS_DIR", tmp_path / "chains")
+    monkeypatch.setattr(storage, "MARKET_DIR", tmp_path / "market")
     monkeypatch.setattr(storage, "POSITIONS_PATH", tmp_path / "positions.json")
     monkeypatch.setattr(storage, "UPWARD_WATCHLIST_DIR", tmp_path / "Upward-Watchlist")
     monkeypatch.setattr(storage, "DOWNWARD_WATCHLIST_DIR", tmp_path / "Downward-Watchlist")
@@ -204,8 +205,8 @@ def test_run_eod_throttles_between_tickers(monkeypatch):
 
     assert summary["tickers_processed"] == 3
     assert len(sleep_calls) == 2, f"Expected 2 sleeps for 3 tickers, got {len(sleep_calls)}"
-    # Throttle raised to 5.0s in thresholds.yaml (Feature 3 adds per-ticker fetches).
-    assert all(s == 5.0 for s in sleep_calls), f"Expected 5.0s sleeps, got {sleep_calls}"
+    # Throttle set to 1.0s in config/thresholds.yaml (acquisition.inter_ticker_sleep_sec).
+    assert all(s == 1.0 for s in sleep_calls), f"Expected 1.0s sleeps, got {sleep_calls}"
 
 
 def test_run_eod_no_sleep_for_single_ticker(monkeypatch):
