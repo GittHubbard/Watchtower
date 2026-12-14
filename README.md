@@ -199,7 +199,10 @@ Each ticker gets a markdown tech-signal ticket every run:
 
 - **Always written**: `data/chains/ticker=XXX/tickets/YYYY-MM-DD_XXX_techsignal.md`
   — full commentary (regime, trend breakdown, divergence events, MR gate, score
-  arithmetic, caveats).
+  arithmetic, caveats). Only the last 10 run dates are kept as files; each run
+  deletes older ones after checking that `data/techsignal_log.parquet` holds
+  their exact text (`scripts/prune_techsignal_notes.py`). The log keeps the full
+  history, and old files remain in git history.
 - **Watchlist routing** when the recommendation transitions vs yesterday:
   - `data/Upward-Watchlist/YYYY-MM-DD/`: `HOLD→BUY`, `HOLD→STRONG_BUY`,
     `BUY→STRONG_BUY`

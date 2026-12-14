@@ -55,6 +55,10 @@ fi
 
 .venv/bin/python scripts/market_data_release.py upload --repo "$REPO_SLUG"
 
+# Keep the last 10 run dates of per-ticker signal notes; older ones are checked
+# against (and if needed copied into) data/techsignal_log.parquet before deletion.
+.venv/bin/python scripts/prune_techsignal_notes.py --keep-days 10
+
 git add data/
 
 if git diff --cached --quiet; then

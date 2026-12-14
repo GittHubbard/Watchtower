@@ -118,6 +118,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: .venv/bin/python scripts/market_data_release.py upload
 
+      # Keep only the last 10 run dates of per-ticker signal notes in the repo.
+      # Every older note is first checked against data/techsignal_log.parquet
+      # (and copied into it if missing); a note is deleted only when the log
+      # holds its exact text. Watchlist folders and trade tickets are untouched.
+      - name: Delete old signal notes (kept in the log)
+        run: .venv/bin/python scripts/prune_techsignal_notes.py --keep-days 10
+
       - name: Commit outputs
         run: |
           git config user.name "github-actions[bot]"

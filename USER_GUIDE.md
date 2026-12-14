@@ -576,7 +576,10 @@ read these directly.
   few zip files by first letter), and the daily run downloads and re-uploads
   them automatically.
 - **`data/chains/ticker=XXX/tickets/`**: the per-ticker technical-signal
-  tickets, committed as before.
+  tickets, committed as before, but only the last 10 run dates are kept as
+  files. Older ones are deleted each run once `data/techsignal_log.parquet`
+  is confirmed to hold their exact text, so the full history lives in the log
+  (and in git history).
 - **`data/chains/ticker=XXX/date=*.parquet`**: the old one-file-per-day chain
   snapshots. No longer written; their contents were copied into
   `data/market/`.
