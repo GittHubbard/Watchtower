@@ -1580,9 +1580,6 @@ tickers:
 - symbol: SOLS
   kind: single_name
   market_cap_b: 8.899395
-- symbol: BKR
-  kind: single_name
-  market_cap_b: 55.510336
 - symbol: POWL
   kind: single_name
   market_cap_b: 6.866080
