@@ -264,8 +264,19 @@ def run_eod(asof: date_cls | None = None, symbols: list[str] | None = None) -> d
         ("STRONG_BUY", "STRONG_SELL"), ("SELL", "STRONG_SELL"),
     }
 
-    from datetime import timedelta as _td
-    _yesterday = asof - _td(days=1)
+    # Each ticker's rating from the previous run, for hysteresis and watchlist
+    # routing. Read once here rather than once per ticker. The previous run is
+    # the newest earlier run, not "asof minus one day": runs are dated Tuesday
+    # to Saturday, so a Tuesday run's previous run is the Saturday before.
+    prev_recs: dict[str, str] = {}
+    try:
+        prev_recs, prev_run_date = storage.read_previous_tech_recs(asof)
+        if prev_run_date is None:
+            logger.warning("No earlier run within 7 days of %s; previous ratings default to HOLD.", asof)
+        else:
+            logger.info("Previous ratings read from the %s run (%d tickers).", prev_run_date, len(prev_recs))
+    except Exception as e:
+        logger.warning("Could not read previous ratings: %s; defaulting to HOLD.", e)
 
     rows: list[dict] = []
     techsignal_records: list[dict] = []  # accumulates tickets for the growing parquet log
@@ -310,18 +321,8 @@ def run_eod(asof: date_cls | None = None, symbols: list[str] | None = None) -> d
                 market["fundamentals_raw"] = s55.acquire_fundamentals(symbol, market.get("ticker_obj"))
                 fund_fetched = True
 
-        # Read yesterday's tech_recommendation for hysteresis
-        prev_tech_rec: str | None = None
-        try:
-            prev_feats = storage.read_features(_yesterday)
-            if prev_feats is not None and not prev_feats.empty and "ticker" in prev_feats.columns:
-                ticker_row = prev_feats[prev_feats["ticker"] == symbol]
-                if not ticker_row.empty and "tech_recommendation" in ticker_row.columns:
-                    val = ticker_row["tech_recommendation"].iloc[0]
-                    if isinstance(val, str) and val:
-                        prev_tech_rec = val
-        except Exception:
-            pass
+        # Previous run's tech_recommendation, for hysteresis and watchlist routing
+        prev_tech_rec: str | None = prev_recs.get(symbol)
 
         try:
             row = assemble_feature_row(symbol, asof, market, tcfg, r, thresholds, prev_tech_rec)
