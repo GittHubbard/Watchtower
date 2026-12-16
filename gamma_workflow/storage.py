@@ -56,6 +56,37 @@ def read_features(d: date_cls) -> pd.DataFrame | None:
     return pd.read_parquet(path) if path.exists() else None
 
 
+def read_previous_tech_recs(
+    asof: date_cls, max_back_days: int = 7
+) -> tuple[dict[str, str], date_cls | None]:
+    """Return each ticker's most recent ``tech_recommendation`` from runs strictly
+    before ``asof``, plus the date of the newest earlier run found.
+
+    Runs are dated Tuesday to Saturday (each covers the prior trading day), so the
+    run before a Tuesday run is the Saturday run, three days back. Looking back
+    exactly one calendar day found nothing on Tuesdays, which reset every rating
+    to HOLD. Instead we walk back day by day, up to ``max_back_days`` calendar
+    days (the same window ``read_chain_snapshot`` uses), and keep the newest
+    rating seen for each ticker. A ticker missing from the latest run (for
+    example, a failed data fetch) keeps its rating from the run before that.
+    """
+    from datetime import timedelta
+    recs: dict[str, str] = {}
+    newest: date_cls | None = None
+    for back in range(1, max_back_days + 1):
+        d = asof - timedelta(days=back)
+        df = read_features(d)
+        if df is None or df.empty or "ticker" not in df.columns \
+                or "tech_recommendation" not in df.columns:
+            continue
+        if newest is None:
+            newest = d
+        for ticker, val in zip(df["ticker"], df["tech_recommendation"]):
+            if isinstance(ticker, str) and ticker not in recs and isinstance(val, str) and val:
+                recs[ticker] = val
+    return recs, newest
+
+
 def read_features_range(start: date_cls, end: date_cls) -> pd.DataFrame:
     """Concatenate features across a date range. Missing dates skipped."""
     _ensure_dirs()
