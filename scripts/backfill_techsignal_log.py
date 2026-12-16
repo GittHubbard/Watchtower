@@ -40,7 +40,9 @@ DEFAULT_SINCE = date_cls(2026, 6, 4)
 _FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_([A-Z0-9.\-]+)_techsignal\.md$")
 # **Recommendation**: HOLD  |  **Score**: +0.0   (header is always present)
 _HEADER_RE = re.compile(
-    r"\*\*Recommendation\*\*:\s*([A-Z_]+)\s*\|\s*\*\*Score\*\*:\s*([+-][\d.]+)"
+    # "+nan" appears when a ticker had too little history to score; the live run
+    # logs those rows with a NaN score, so accept it here too.
+    r"\*\*Recommendation\*\*:\s*([A-Z_]+)\s*\|\s*\*\*Score\*\*:\s*([+-](?:[\d.]+|nan))"
 )
 
 
