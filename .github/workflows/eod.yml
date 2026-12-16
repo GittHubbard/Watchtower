@@ -7,15 +7,30 @@ on:
     - cron: "30 21 * * 1-5"
   workflow_dispatch: {}  # allow manual triggering
 
+# Never let two runs touch the market-data release at the same time (e.g. a
+# manual run overlapping the scheduled one) — the second waits for the first.
+concurrency:
+  group: eod-pipeline
+  cancel-in-progress: false
+
 jobs:
   eod:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # to commit data/ outputs back
+      contents: write  # to commit data/ outputs back and update the market-data release
     steps:
+      # Sparse checkout: skip the old one-file-per-day option-chain snapshots
+      # (data/chains/ticker=*/date=*.parquet, ~63k files / 1.6 GB). They have been
+      # replaced by one parquet per ticker that lives in the "market-data"
+      # release (downloaded below). The per-ticker tickets/ folders under
+      # data/chains are still checked out and committed as before.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/chains/*/date=*.parquet
 
       - uses: actions/setup-python@v5
         id: setup-python
@@ -71,13 +86,50 @@ jobs:
       # Invoke the venv interpreter directly. `. .venv/bin/activate` succeeds
       # even when the venv is broken and lets `python` fall through to the
       # system interpreter, which is how a bad cache became a missing module.
+      # Fetch data/market/<TICKER>.parquet (every day's option chain + price per
+      # ticker) from the "market-data" release. Exit code 3 means the release
+      # doesn't exist yet: this happens once, on the first run after the switch,
+      # and we then build the per-ticker files from the old data/chains snapshots
+      # (which is why sparse checkout is turned off for that one run).
+      - name: Download market data from release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          .venv/bin/python scripts/market_data_release.py download
+          rc=$?
+          set -e
+          if [ "$rc" -eq 3 ]; then
+            echo "::notice::No market-data release yet: migrating the old data/chains snapshots (one-time)."
+            git sparse-checkout disable
+            .venv/bin/python scripts/migrate_chains_to_ticker_parquet.py --fetch-prices
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
       - name: Run EOD pipeline
         run: .venv/bin/python -m gamma_workflow.run_eod
+
+      # Push the updated per-ticker files back to the release (creates the
+      # release on the first run). Runs before the git commit so a failed upload
+      # stops the job instead of leaving git and the release out of step.
+      - name: Upload market data to release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .venv/bin/python scripts/market_data_release.py upload
+
+      # Keep only the last 10 run dates of per-ticker signal notes in the repo.
+      # Every older note is first checked against data/techsignal_log.parquet
+      # (and copied into it if missing); a note is deleted only when the log
+      # holds its exact text. Watchlist folders and trade tickets are untouched.
+      - name: Delete old signal notes (kept in the log)
+        run: .venv/bin/python scripts/prune_techsignal_notes.py --keep-days 10
 
       - name: Commit outputs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # data/market/ is git-ignored: it lives in the release, not the repo.
           git add data/
           if ! git diff --staged --quiet; then
             git commit -m "EOD run $(date -u +%Y-%m-%d)"

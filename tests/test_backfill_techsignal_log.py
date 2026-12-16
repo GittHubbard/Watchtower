@@ -24,6 +24,7 @@ def _write_ticket(chains_dir, ticker, d, rec, score):
 def _isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "DATA_DIR", tmp_path)
     monkeypatch.setattr(storage, "CHAINS_DIR", tmp_path / "chains")
+    monkeypatch.setattr(storage, "MARKET_DIR", tmp_path / "market")
     monkeypatch.setattr(storage, "UPWARD_WATCHLIST_DIR", tmp_path / "Upward-Watchlist")
     monkeypatch.setattr(storage, "DOWNWARD_WATCHLIST_DIR", tmp_path / "Downward-Watchlist")
     return tmp_path

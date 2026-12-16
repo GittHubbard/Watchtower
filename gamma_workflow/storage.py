@@ -4,6 +4,9 @@ Layout:
     data/features/date=YYYY-MM-DD.parquet   one row per ticker, full feature vector
     data/signals/date=YYYY-MM-DD.parquet    one row per fired signal
     data/rates/dgs3mo.parquet               appended daily, single file (small)
+    data/market/<TICKER>.parquet            one file per ticker: every day's option
+                                            chain + underlying price (kept in a
+                                            GitHub release, not in git)
     data/tickets/YYYY-MM-DD_TICKER_PLAYBOOK.md  human-readable trade tickets
 
 Design notes:
@@ -238,33 +241,199 @@ def read_techsignal_log() -> pd.DataFrame:
 
 
 def _chain_path(symbol: str, d: date_cls) -> Path:
+    """Legacy (pre-consolidation) location of one day's chain snapshot.
+
+    Only read as a fallback now; new snapshots go to the per-ticker market-data
+    file (see :func:`market_data_path`)."""
     return CHAINS_DIR / f"ticker={symbol}" / f"date={d.isoformat()}.parquet"
 
 
-def write_chain_snapshot(symbol: str, d: date_cls, chain: pd.DataFrame) -> Path:
-    """Persist the day's refined chain so tomorrow's run can compute OI deltas.
-    Partitioned by ticker then date. Overwrites."""
-    CHAINS_DIR.mkdir(parents=True, exist_ok=True)
-    path = _chain_path(symbol, d)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    chain.to_parquet(path, index=False)
+# ---- Per-ticker market-data store (options chains + underlying price) -------
+# ONE parquet file per ticker, ``data/market/<TICKER>.parquet``, holding every
+# day's refined option chain for that ticker plus the underlying's price for the
+# day. This replaces the old one-file-per-ticker-per-day layout
+# (``data/chains/ticker=XXX/date=YYYY-MM-DD.parquet``), which produced ~500 new
+# files a day and made the git repo balloon.
+#
+# Row layout (long format): one row per option contract per day.
+#   date                 the EOD run date the snapshot belongs to
+#   <chain columns>      exactly what the engine's refined chain carries
+#                        (contractSymbol, strike, oi, iv, is_call, expiry_str, T, ...)
+#   underlying_spot      the spot price the pipeline used that day
+#   underlying_open/high/low/close/volume
+#                        the underlying's latest daily bar as of that date (NaN
+#                        when no bar was available)
+#   underlying_bar_date  the session that bar belongs to (a Saturday run stores
+#                        Friday's bar)
+# The underlying_* values repeat on every row of a day; parquet's run-length /
+# dictionary encoding stores that repetition almost for free.
+#
+# The folder is NOT committed to git. The GitHub Action downloads it from the
+# repo's "market-data" release before the run and uploads it back afterwards
+# (scripts/market_data_release.py). Writes are idempotent per date (re-running a
+# day replaces that day's rows) and atomic (temp file + os.replace).
+#
+# The directory is looked up at call time so tests can monkeypatch MARKET_DIR.
+MARKET_DIR = DATA_DIR / "market"
+
+MARKET_DATE_COLUMN = "date"
+UNDERLYING_BAR_DATE = "underlying_bar_date"
+UNDERLYING_COLUMNS = [
+    "underlying_spot",
+    "underlying_open",
+    "underlying_high",
+    "underlying_low",
+    "underlying_close",
+    "underlying_volume",
+]
+
+# Older daily snapshots were written with drifting dtypes (oi/volume as int64 or
+# float64, lastTradeDate in ms or us, strings as string/large_string). One file
+# needs one schema, so everything is coerced to these on write.
+_FLOAT_COLUMNS = [
+    "strike", "lastPrice", "bid", "ask", "change", "percentChange",
+    "volume", "oi", "iv", "T", *UNDERLYING_COLUMNS,
+]
+_STRING_COLUMNS = ["contractSymbol", "contractSize", "currency", "expiry_str"]
+_BOOL_COLUMNS = ["inTheMoney", "is_call"]
+
+
+def market_data_path(symbol: str) -> Path:
+    """Location of ``symbol``'s consolidated market-data file."""
+    return MARKET_DIR / f"{symbol}.parquet"
+
+
+def normalize_market_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Coerce a chain / market-data frame to the store's fixed column types.
+
+    Unknown columns pass through untouched. The ``date`` column (if present)
+    becomes a plain ``datetime.date`` so parquet stores it as date32."""
+    out = df.copy()
+    for c in _FLOAT_COLUMNS:
+        if c in out.columns:
+            out[c] = pd.to_numeric(out[c], errors="coerce").astype("float64")
+    for c in _STRING_COLUMNS:
+        if c in out.columns:
+            out[c] = out[c].astype("string")
+    for c in _BOOL_COLUMNS:
+        if c in out.columns:
+            out[c] = out[c].astype("boolean").fillna(False).astype(bool)
+    if "lastTradeDate" in out.columns:
+        out["lastTradeDate"] = pd.to_datetime(out["lastTradeDate"], utc=True, errors="coerce").astype(
+            "datetime64[us, UTC]"
+        )
+    for c in (MARKET_DATE_COLUMN, UNDERLYING_BAR_DATE):
+        if c in out.columns:
+            ts = pd.to_datetime(out[c])
+            out[c] = ts.dt.date.astype(object).where(ts.notna(), None)
+    return out
+
+
+def write_market_data(symbol: str, df: pd.DataFrame) -> Path:
+    """Atomically replace ``symbol``'s market-data file with ``df``.
+
+    ``df`` must have a ``date`` column. Rows are sorted by date (stable, so the
+    chain's own row order is kept within a day)."""
+    if MARKET_DATE_COLUMN not in df.columns:
+        raise ValueError("market-data frame must have a 'date' column")
+    MARKET_DIR.mkdir(parents=True, exist_ok=True)
+    out = normalize_market_frame(df)
+    out = out.sort_values(MARKET_DATE_COLUMN, kind="stable").reset_index(drop=True)
+    cols = [MARKET_DATE_COLUMN] + [c for c in out.columns if c != MARKET_DATE_COLUMN]
+    path = market_data_path(symbol)
+    tmp = path.with_suffix(".parquet.tmp")
+    out[cols].to_parquet(tmp, index=False, compression="zstd")
+    tmp.replace(path)  # atomic on the same filesystem
     return path
+
+
+def read_market_data(
+    symbol: str,
+    start: date_cls | None = None,
+    end: date_cls | None = None,
+) -> pd.DataFrame | None:
+    """Return ``symbol``'s stored chain + price rows, optionally limited to
+    ``start <= date <= end``. None if the ticker has no market-data file."""
+    path = market_data_path(symbol)
+    if not path.exists():
+        return None
+    filters = []
+    if start is not None:
+        filters.append((MARKET_DATE_COLUMN, ">=", start))
+    if end is not None:
+        filters.append((MARKET_DATE_COLUMN, "<=", end))
+    df = pd.read_parquet(path, filters=filters or None)
+    if MARKET_DATE_COLUMN in df.columns:
+        df[MARKET_DATE_COLUMN] = pd.to_datetime(df[MARKET_DATE_COLUMN]).dt.date
+    return df
+
+
+def write_chain_snapshot(
+    symbol: str,
+    d: date_cls,
+    chain: pd.DataFrame,
+    underlying: dict | None = None,
+) -> Path:
+    """Persist the day's refined chain (and the underlying's price) into the
+    ticker's market-data file so tomorrow's run can compute OI deltas.
+
+    ``underlying`` may carry any of :data:`UNDERLYING_COLUMNS` (missing ones are
+    stored as NaN) plus ``underlying_bar_date``. Any rows already stored for date ``d`` are replaced, so a
+    same-day re-run overwrites rather than duplicates."""
+    day = chain.copy()
+    day.insert(0, MARKET_DATE_COLUMN, d)
+    underlying = underlying or {}
+    for c in UNDERLYING_COLUMNS:
+        v = underlying.get(c, float("nan"))
+        try:
+            day[c] = float(v)
+        except (TypeError, ValueError):
+            day[c] = float("nan")
+    day[UNDERLYING_BAR_DATE] = pd.Series([underlying.get(UNDERLYING_BAR_DATE)] * len(day),
+                                         index=day.index, dtype="object")
+
+    existing = read_market_data(symbol)
+    if existing is not None and not existing.empty:
+        existing = existing[existing[MARKET_DATE_COLUMN] != d]
+        frames = [normalize_market_frame(existing), normalize_market_frame(day)]
+        combined = pd.concat([f for f in frames if not f.empty], ignore_index=True)
+    else:
+        combined = day
+    return write_market_data(symbol, combined)
+
+
+def _strip_market_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop the store-only columns so callers see the chain exactly as before."""
+    drop = [c for c in (MARKET_DATE_COLUMN, UNDERLYING_BAR_DATE, *UNDERLYING_COLUMNS)
+            if c in df.columns]
+    return df.drop(columns=drop).reset_index(drop=True)
 
 
 def read_chain_snapshot(symbol: str, asof: date_cls) -> pd.DataFrame | None:
     """Return the most recent chain snapshot strictly before `asof`, or None.
 
-    We look back day-by-day up to 7 calendar days to skip weekends/holidays."""
+    We look back up to 7 calendar days to skip weekends/holidays. The per-ticker
+    market-data file is checked first; the old one-file-per-day layout is still
+    read as a fallback so un-migrated history keeps working."""
     from datetime import timedelta
-    tdir = CHAINS_DIR / f"ticker={symbol}"
-    if not tdir.exists():
-        logger.warning("No prior chain snapshot dir for %s; OI-delta will be NaN.", symbol)
-        return None
+    window_start = asof - timedelta(days=7)
+    window_end = asof - timedelta(days=1)
+
+    try:
+        stored = read_market_data(symbol, start=window_start, end=window_end)
+    except Exception as e:
+        logger.warning("Failed to read market-data file for %s: %s", symbol, e)
+        stored = None
+    if stored is not None and not stored.empty:
+        latest = max(stored[MARKET_DATE_COLUMN])
+        return _strip_market_columns(stored[stored[MARKET_DATE_COLUMN] == latest])
+
+    # Legacy fallback: data/chains/ticker=XXX/date=YYYY-MM-DD.parquet
     for back in range(1, 8):
-        d = asof - timedelta(days=back)
-        p = _chain_path(symbol, d)
+        p = _chain_path(symbol, asof - timedelta(days=back))
         if p.exists():
             return pd.read_parquet(p)
+
     logger.warning(
         "No prior chain snapshot for %s within 7 days before %s; OI-delta will be NaN.",
         symbol, asof,

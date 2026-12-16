@@ -31,7 +31,33 @@ else
     .venv/bin/python -m pip install -e .
 fi
 
+# Per-ticker market data (data/market/, git-ignored) lives in the repo's
+# "market-data" release. Needs a token that can write releases: GITHUB_TOKEN /
+# GH_TOKEN, or a logged-in `gh` CLI.
+if [ -z "${GITHUB_TOKEN:-}" ] && [ -z "${GH_TOKEN:-}" ] && command -v gh >/dev/null; then
+    GITHUB_TOKEN=$(gh auth token)
+    export GITHUB_TOKEN
+fi
+REPO_SLUG=$(git remote get-url origin | sed -E 's#(\.git)?$##; s#^.*github\.com[:/]##')
+
+set +e
+.venv/bin/python scripts/market_data_release.py download --repo "$REPO_SLUG"
+rc=$?
+set -e
+if [ "$rc" -eq 3 ]; then
+    echo "No market-data release yet — migrating the old data/chains snapshots (one-time)."
+    .venv/bin/python scripts/migrate_chains_to_ticker_parquet.py --fetch-prices
+elif [ "$rc" -ne 0 ]; then
+    exit "$rc"
+fi
+
 .venv/bin/python -m gamma_workflow.run_eod
+
+.venv/bin/python scripts/market_data_release.py upload --repo "$REPO_SLUG"
+
+# Keep the last 10 run dates of per-ticker signal notes; older ones are checked
+# against (and if needed copied into) data/techsignal_log.parquet before deletion.
+.venv/bin/python scripts/prune_techsignal_notes.py --keep-days 10
 
 git add data/
 

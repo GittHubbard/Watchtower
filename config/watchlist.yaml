@@ -587,9 +587,6 @@ tickers:
 - symbol: RSG
   kind: single_name
   market_cap_b: 62.895768
-- symbol: BKR
-  kind: single_name
-  market_cap_b: 63.690805
 - symbol: URI
   kind: single_name
   market_cap_b: 61.990334

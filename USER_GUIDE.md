@@ -564,11 +564,25 @@ These are recommendations to act on existing positions: trail your stop up,
 scale out half, exit fully. Read them with the same scrutiny as entry tickets
 — the system is suggesting, you're deciding.
 
-### 6.5 `data/chains/` and `data/rates/`
+### 6.5 Market data (`data/market/`), `data/chains/` and `data/rates/`
 
 Internal data the pipeline uses to compute features. You shouldn't need to
-read these directly. They're committed to the repo so day-over-day
-calculations (like OI delta) work correctly.
+read these directly.
+
+- **`data/market/<TICKER>.parquet`**: one file per ticker holding every day's
+  option chain plus that day's stock price. This is what day-over-day
+  calculations (like OI delta) read. These files are *not* in the repo: they
+  are kept on the repo's **Releases** page under "Market data" (bundled into a
+  few zip files by first letter), and the daily run downloads and re-uploads
+  them automatically.
+- **`data/chains/ticker=XXX/tickets/`**: the per-ticker technical-signal
+  tickets, committed as before, but only the last 10 run dates are kept as
+  files. Older ones are deleted each run once `data/techsignal_log.parquet`
+  is confirmed to hold their exact text, so the full history lives in the log
+  (and in git history).
+- **`data/chains/ticker=XXX/date=*.parquet`**: the old one-file-per-day chain
+  snapshots. No longer written; their contents were copied into
+  `data/market/`.
 
 ---
 

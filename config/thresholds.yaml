@@ -81,6 +81,8 @@ fundamentals:
 
 # Orchestrator — data acquisition
 acquisition:
-  # Raised to 5s: Feature 3 adds 3-4 fundamentals calls per ticker on top of the
-  # existing chain/price fetches, so a wider pause avoids Yahoo rate-limiting.
-  inter_ticker_sleep_sec: 5.0
+  # Pause between tickers. Was 5s (set when Feature 3 added 3-4 fundamentals
+  # calls per ticker); lowered to 1s to shorten the run. Fundamentals are now
+  # only refetched every `fundamentals.refresh_days`, so most days make far
+  # fewer calls. Raise it again if the logs show "Too Many Requests".
+  inter_ticker_sleep_sec: 1.0

@@ -14,9 +14,15 @@ jobs:
     permissions:
       contents: write   # to commit macro_events.csv back
     steps:
+      # Sparse checkout: this job only touches config/ and scripts/, so skip the
+      # ~63k old option-chain snapshot files under data/chains.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/chains/*/date=*.parquet
 
       - uses: actions/setup-python@v5
         id: setup-python

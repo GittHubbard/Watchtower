@@ -123,8 +123,12 @@ def acquire_market_data(symbol: str, asof: date_cls, r: float) -> dict | None:
         underlying_history = s5.fetch_underlying_history(symbol, asof)
 
         prev_chain = storage.read_chain_snapshot(symbol, asof)
-        # Persist today's snapshot for tomorrow's OI-delta calc.
-        storage.write_chain_snapshot(symbol, asof, chain)
+        # Persist today's snapshot (chain + the underlying's price for the day)
+        # into the ticker's market-data file for tomorrow's OI-delta calc.
+        storage.write_chain_snapshot(
+            symbol, asof, chain,
+            underlying=_underlying_snapshot(spot, underlying_history, asof),
+        )
 
         return {
             "spot": spot,
@@ -139,6 +143,39 @@ def acquire_market_data(symbol: str, asof: date_cls, r: float) -> dict | None:
     except Exception as e:
         logger.error("Acquisition failed for %s: %s", symbol, e)
         return None
+
+
+def _underlying_snapshot(spot: float, history: pd.DataFrame | None, asof: date_cls) -> dict:
+    """The underlying's price for `asof`, stored alongside the day's chain.
+
+    `underlying_spot` is the price the pipeline actually used. The OHLCV fields
+    come from the latest daily bar dated on or before `asof`, and
+    `underlying_bar_date` records which session that bar is. The scheduled run
+    often starts the morning after the close (GitHub delays cron jobs), so on a
+    Saturday run the right bar is Friday's. A bar more than 5 calendar days old
+    is treated as missing (fields left NaN)."""
+    out = {"underlying_spot": spot}
+    if history is None or getattr(history, "empty", True):
+        return out
+    try:
+        days = pd.to_datetime(history.index).date
+        eligible = [i for i, d in enumerate(days) if d <= asof]
+    except Exception:
+        return out
+    if not eligible:
+        return out
+    i = eligible[-1]
+    bar_day = days[i]
+    if (asof - bar_day).days > 5:
+        return out
+    bar = history.iloc[i]
+    out["underlying_bar_date"] = bar_day
+    for src, dst in (("Open", "underlying_open"), ("High", "underlying_high"),
+                     ("Low", "underlying_low"), ("Close", "underlying_close"),
+                     ("Volume", "underlying_volume")):
+        if src in bar.index:
+            out[dst] = bar[src]
+    return out
 
 
 # ---- Pure feature assembly --------------------------------------------------
