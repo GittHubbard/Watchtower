@@ -1,5 +1,5 @@
 {
-  "asof": "2026-12-18",
+  "asof": "2026-12-25",
   "scalars": {
     "analyst_consensus": 1.3913,
     "analyst_coverage_count": 24.0,
@@ -11,7 +11,7 @@
     "eps_beat_streak": 3.0,
     "eps_estimate_trend": 0.01200000000000001,
     "eps_surprise_avg_4q": 0.055525,
-    "forward_pe": 14.717306,
+    "forward_pe": 15.276584,
     "net_income_margin_ttm": 0.09127544341487205,
     "revenue_growth_yoy": 0.03
   }
