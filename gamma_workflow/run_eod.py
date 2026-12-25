@@ -44,6 +44,33 @@ from .stage9_logging import log_features, backfill_forward_returns
 logger = logging.getLogger(__name__)
 
 
+# ---- Watchlist routing -------------------------------------------------------
+# A rating change from the previous run to this one is a buy call (Upward
+# watchlist) or a sell call (Downward watchlist). A sell call is any move into
+# SELL or STRONG_SELL from a less bearish rating, so HOLD -> SELL counts, the
+# mirror of HOLD -> BUY on the buy side.
+_UPWARD_TRANSITIONS = frozenset({
+    ("HOLD", "BUY"), ("HOLD", "STRONG_BUY"), ("BUY", "STRONG_BUY"),
+})
+_DOWNWARD_TRANSITIONS = frozenset({
+    ("HOLD", "SELL"), ("HOLD", "STRONG_SELL"),
+    ("BUY", "SELL"), ("BUY", "STRONG_SELL"),
+    ("STRONG_BUY", "SELL"), ("STRONG_BUY", "STRONG_SELL"),
+    ("SELL", "STRONG_SELL"),
+})
+
+
+def watchlist_for_transition(prev_rec: str | None, cur_rec: str | None) -> str | None:
+    """'upward', 'downward' or None for a move from prev_rec to cur_rec.
+    No previous rating counts as HOLD."""
+    transition = (str(prev_rec or "HOLD"), str(cur_rec))
+    if transition in _UPWARD_TRANSITIONS:
+        return "upward"
+    if transition in _DOWNWARD_TRANSITIONS:
+        return "downward"
+    return None
+
+
 # ---- Acquisition (engine + network) ----------------------------------------
 
 def _memoize_option_chain(ticker_obj):
@@ -292,15 +319,6 @@ def run_eod(asof: date_cls | None = None, symbols: list[str] | None = None) -> d
     fund_enabled = bool(fund_cfg.get("enabled", True))
     fund_refresh_days = int(fund_cfg.get("refresh_days", 7))
 
-    # Transition sets for watchlist routing
-    _UPWARD_TRANSITIONS = {
-        ("HOLD", "BUY"), ("HOLD", "STRONG_BUY"), ("BUY", "STRONG_BUY"),
-    }
-    _DOWNWARD_TRANSITIONS = {
-        ("BUY", "SELL"), ("STRONG_BUY", "SELL"),
-        ("STRONG_BUY", "STRONG_SELL"), ("SELL", "STRONG_SELL"),
-    }
-
     # Each ticker's rating from the previous run, for hysteresis and watchlist
     # routing. Read once here rather than once per ticker. The previous run is
     # the newest earlier run, not "asof minus one day": runs are dated Tuesday
@@ -393,12 +411,7 @@ def run_eod(asof: date_cls | None = None, symbols: list[str] | None = None) -> d
                 storage.write_techsignal_ticket(symbol, asof, ticket_body)
 
                 # Watchlist routing based on recommendation transition
-                transition = (str(prev_tech_rec or "HOLD"), str(tech_rec))
-                watchlist_dir: str | None = None
-                if transition in _UPWARD_TRANSITIONS:
-                    watchlist_dir = "upward"
-                elif transition in _DOWNWARD_TRANSITIONS:
-                    watchlist_dir = "downward"
+                watchlist_dir = watchlist_for_transition(prev_tech_rec, tech_rec)
                 if watchlist_dir is not None:
                     storage.write_watchlist_ticket(symbol, asof, ticket_body, watchlist_dir)
 

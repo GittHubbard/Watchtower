@@ -1242,9 +1242,17 @@ def _apply_hysteresis(score: float, prev_rec: str | None) -> str:
     Enter thresholds:  STRONG_BUY ≥5.5,  BUY ≥2.5,  SELL ≤-2.5,  STRONG_SELL ≤-5.5
     Exit  thresholds:  STRONG_BUY <4.5,  BUY <1.5,  SELL >-1.5,   STRONG_SELL >-4.5
     HOLD is the default when no other state applies.
+
+    A missing score (None, NaN or infinite, e.g. too little history or a failed
+    fetch) is no new evidence, so the previous rating is kept. Without this
+    guard every comparison with NaN is false and the chains below fall through
+    to their last branch: BUY -> STRONG_SELL and SELL -> STRONG_BUY.
     """
     if prev_rec is None:
         prev_rec = "HOLD"
+
+    if score is None or not math.isfinite(score):
+        return prev_rec
 
     if prev_rec == "STRONG_BUY":
         return "STRONG_BUY" if score >= 4.5 else ("BUY" if score >= 1.5 else ("HOLD" if score > -2.5 else ("SELL" if score > -5.5 else "STRONG_SELL")))
